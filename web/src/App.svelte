@@ -189,6 +189,37 @@
     if (player?.readyState) player.currentTime = item.clips[index].start_ms / 1000;
   }
 
+  function handleShortcut(event) {
+    if (!clip || event.defaultPrevented || event.isComposing || event.repeat ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
+    const target = event.target;
+    if (target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches('input, textarea, select'))) return;
+
+    switch (event.key.toLowerCase()) {
+      case 'r':
+        togglePlay(true);
+        break;
+      case 't':
+        spanishOpen = !spanishOpen;
+        break;
+      case 'n':
+        if (!clip.english) return;
+        englishOpen = !englishOpen;
+        break;
+      case 'arrowleft':
+        chooseClip(clipIndex - 1);
+        break;
+      case 'arrowright':
+        chooseClip(clipIndex + 1);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+
   function resetPlayer() {
     player?.pause();
     cancelAnimationFrame(animation);
@@ -257,6 +288,8 @@
     return hours ? hours + ':' + String(minutes).padStart(2, '0') + ':' + rest : minutes + ':' + rest;
   }
 </script>
+
+<svelte:window onkeydown={handleShortcut} />
 
 <svelte:head>
   <meta name="description" content="Practice Spanish listening with your own audio and video." />
@@ -359,8 +392,8 @@
             <p>Clip {clipIndex + 1} of {item.clips.length} <span>·</span> {time(clip.start_ms / 1000)}–{time(clip.end_ms / 1000)}</p>
           </div>
           <div class="navigation">
-            <button type="button" class="icon-button nav-button" disabled={clipIndex === 0} aria-label="Previous clip" onclick={() => chooseClip(clipIndex - 1)}>←</button>
-            <button type="button" class="icon-button nav-button" disabled={clipIndex + 1 === item.clips.length} aria-label="Next clip" onclick={() => chooseClip(clipIndex + 1)}>→</button>
+            <button type="button" class="icon-button nav-button" disabled={clipIndex === 0} aria-label="Previous clip" aria-keyshortcuts="ArrowLeft" title="Previous clip (←)" onclick={() => chooseClip(clipIndex - 1)}>←</button>
+            <button type="button" class="icon-button nav-button" disabled={clipIndex + 1 === item.clips.length} aria-label="Next clip" aria-keyshortcuts="ArrowRight" title="Next clip (→)" onclick={() => chooseClip(clipIndex + 1)}>→</button>
           </div>
         </div>
 
@@ -405,7 +438,7 @@
                 <input type="range" aria-label="Clip playback position" min="0" max={clipLength} step="0.01" value={playPosition} oninput={seek} />
                 <div class="timeline-times"><span>{time(playPosition)}</span><span>{time(clipLength)}</span></div>
               </div>
-              <button type="button" class="replay" onclick={() => togglePlay(true)}><span aria-hidden="true">↻</span> Replay</button>
+              <button type="button" class="replay" aria-keyshortcuts="R" title="Replay (R)" onclick={() => togglePlay(true)}><span aria-hidden="true">↻</span> Replay</button>
             </div>
           </div>
         {/key}
@@ -415,7 +448,7 @@
           <div class="reveal-card">
             <span class="language-label" lang="es">Español</span>
             <h3>Transcript</h3>
-            <button type="button" class="reveal-button" aria-expanded={spanishOpen} aria-controls="spanish-text" onclick={() => spanishOpen = !spanishOpen}>
+            <button type="button" class="reveal-button" aria-expanded={spanishOpen} aria-controls="spanish-text" aria-keyshortcuts="T" title={spanishOpen ? 'Hide transcript (T)' : 'Reveal transcript (T)'} onclick={() => spanishOpen = !spanishOpen}>
               {spanishOpen ? 'Hide transcript' : 'Reveal transcript'} <span aria-hidden="true">{spanishOpen ? '−' : '+'}</span>
             </button>
             <div id="spanish-text" hidden={!spanishOpen}><p lang="es">{clip.spanish}</p></div>
@@ -424,7 +457,7 @@
             <span class="language-label">English</span>
             <h3>Translation</h3>
             {#if clip.english}
-              <button type="button" class="reveal-button" aria-expanded={englishOpen} aria-controls="english-text" onclick={() => englishOpen = !englishOpen}>
+              <button type="button" class="reveal-button" aria-expanded={englishOpen} aria-controls="english-text" aria-keyshortcuts="N" title={englishOpen ? 'Hide translation (N)' : 'Reveal translation (N)'} onclick={() => englishOpen = !englishOpen}>
                 {englishOpen ? 'Hide translation' : 'Reveal translation'} <span aria-hidden="true">{englishOpen ? '−' : '+'}</span>
               </button>
               <div id="english-text" hidden={!englishOpen}><p>{clip.english}</p></div>
