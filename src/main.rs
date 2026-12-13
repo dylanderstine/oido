@@ -64,6 +64,12 @@ struct Media {
     error: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct TranscriptSelection {
+    start: usize,
+    end: usize,
+}
+
 struct AppError(StatusCode, String);
 
 impl AppError {
@@ -155,6 +161,10 @@ async fn main() -> Result<(), BoxError> {
             post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD + 32 * 1024)),
         )
         .route("/api/media/{id}", get(media))
+        .route(
+            "/api/media/{id}/clips/{index}/translate-selection",
+            post(translate_selection),
+        )
         .route("/api/media/{id}/file", get(serve_media))
         .route("/api/media/{id}/retry", post(retry))
         .route("/api/settings", get(settings))
@@ -214,6 +224,34 @@ async fn library(State(app): State<App>) -> AppResult<Json<Vec<MediaSummary>>> {
 
 async fn media(State(app): State<App>, Path(id): Path<Uuid>) -> AppResult<Json<Media>> {
     Ok(Json(get_media(&app.db, id).await?))
+}
+
+async fn translate_selection(
+    State(app): State<App>,
+    Path((id, index)): Path<(Uuid, usize)>,
+    Json(TranscriptSelection { start, end }): Json<TranscriptSelection>,
+) -> AppResult<Json<serde_json::Value>> {
+    let media = get_media(&app.db, id).await?;
+    let clip = media.clips.0.get(index).ok_or_else(|| {
+        AppError(
+            StatusCode::NOT_FOUND,
+            "This clip could not be found.".into(),
+        )
+    })?;
+    let spanish = &clip.spanish;
+    let selected = spanish
+        .get(start..end)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| AppError::bad("Highlight some text in the transcript first."))?;
+    if !app.chatgpt.connected().await {
+        return Err(AppError::bad("Connect ChatGPT to translate the selection."));
+    }
+    let english =
+        processing::translate_selection(&app, &spanish[..start], selected, &spanish[end..])
+            .await
+            .map_err(|error| AppError(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(serde_json::json!({ "english": english })))
 }
 
 async fn get_media(db: &PgPool, id: Uuid) -> AppResult<Media> {

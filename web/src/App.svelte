@@ -34,12 +34,16 @@
   let playPosition = $state(0);
   let spanishOpen = $state(false);
   let englishOpen = $state(false);
+  let transcript = $state(null);
+  let transcriptSelection = $state(null);
+  let selectionTranslation = $state(null);
 
   let clip = $derived(item?.clips[clipIndex]);
   let clipLength = $derived(clip ? (clip.end_ms - clip.start_ms) / 1000 : 0);
   let busy = false;
   let animation = 0;
   let loadVersion = 0;
+  let selectionRequest = null;
 
   onMount(() => {
     const result = new URLSearchParams(location.hash.slice(1)).get('chatgpt');
@@ -55,6 +59,7 @@
     return () => {
       clearInterval(interval);
       cancelAnimationFrame(animation);
+      selectionRequest?.abort();
     };
   });
 
@@ -202,7 +207,7 @@
         togglePlay(true);
         break;
       case 't':
-        spanishOpen = !spanishOpen;
+        toggleTranscript();
         break;
       case 'n':
         if (!clip.english) return;
@@ -220,6 +225,63 @@
     event.preventDefault();
   }
 
+  function toggleTranscript() {
+    spanishOpen = !spanishOpen;
+    if (!spanishOpen) clearTranscriptSelection();
+  }
+
+  function clearTranscriptSelection() {
+    selectionRequest?.abort();
+    selectionRequest = null;
+    transcriptSelection = null;
+    selectionTranslation = null;
+  }
+
+  function readTranscriptSelection() {
+    if (!spanishOpen || !transcript) return;
+    const selection = document.getSelection();
+    // Keep the last highlight available if focusing the Translate button clears the browser selection.
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+
+    const range = selection.getRangeAt(0);
+    if (!transcript.contains(range.startContainer) || !transcript.contains(range.endContainer)) return;
+    const text = range.toString();
+    if (!text.trim()) return;
+
+    // Rust slices the stored transcript by UTF-8 byte offsets.
+    const prefix = document.createRange();
+    prefix.selectNodeContents(transcript);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const encoder = new TextEncoder();
+    const start = encoder.encode(prefix.toString()).length;
+    const end = start + encoder.encode(text).length;
+    if (transcriptSelection?.start === start && transcriptSelection.end === end) return;
+
+    clearTranscriptSelection();
+    transcriptSelection = { start, end, text: text.trim() };
+  }
+
+  async function translateSelection() {
+    if (!transcriptSelection || selectionRequest || !settings?.chatgpt_account) return;
+    const { start, end } = transcriptSelection;
+    const controller = new AbortController();
+    selectionRequest = controller;
+    selectionTranslation = { loading: true };
+    try {
+      const result = await request(`/api/media/${item.id}/clips/${clipIndex}/translate-selection`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start, end }),
+        signal: controller.signal
+      });
+      if (selectionRequest === controller) selectionTranslation = { english: result.english };
+    } catch (failure) {
+      if (selectionRequest === controller) selectionTranslation = { error: failure.message };
+    } finally {
+      if (selectionRequest === controller) selectionRequest = null;
+    }
+  }
+
   function resetPlayer() {
     player?.pause();
     cancelAnimationFrame(animation);
@@ -227,6 +289,7 @@
     playPosition = 0;
     spanishOpen = false;
     englishOpen = false;
+    clearTranscriptSelection();
     playbackError = '';
   }
 
@@ -290,6 +353,7 @@
 </script>
 
 <svelte:window onkeydown={handleShortcut} />
+<svelte:document onselectionchange={readTranscriptSelection} />
 
 <svelte:head>
   <meta name="description" content="Practice Spanish listening with your own audio and video." />
@@ -448,10 +512,37 @@
           <div class="reveal-card">
             <span class="language-label" lang="es">Español</span>
             <h3>Transcript</h3>
-            <button type="button" class="reveal-button" aria-expanded={spanishOpen} aria-controls="spanish-text" aria-keyshortcuts="T" title={spanishOpen ? 'Hide transcript (T)' : 'Reveal transcript (T)'} onclick={() => spanishOpen = !spanishOpen}>
+            <button type="button" class="reveal-button" aria-expanded={spanishOpen} aria-controls="spanish-text" aria-keyshortcuts="T" title={spanishOpen ? 'Hide transcript (T)' : 'Reveal transcript (T)'} onclick={toggleTranscript}>
               {spanishOpen ? 'Hide transcript' : 'Reveal transcript'} <span aria-hidden="true">{spanishOpen ? '−' : '+'}</span>
             </button>
-            <div id="spanish-text" hidden={!spanishOpen}><p lang="es">{clip.spanish}</p></div>
+            <div id="spanish-text" hidden={!spanishOpen}>
+              <p lang="es" bind:this={transcript}>{clip.spanish}</p>
+              {#if spanishOpen}
+                <div class="selection-tools">
+                  {#if transcriptSelection && !settings?.chatgpt_account}
+                    <button type="button" class="button button-dark" onclick={connect} disabled={connecting}>Connect ChatGPT to translate</button>
+                  {:else}
+                    <button type="button" class="button button-dark" onclick={translateSelection} disabled={!transcriptSelection || selectionTranslation?.loading || selectionTranslation?.english}>
+                      Translate selection
+                    </button>
+                  {/if}
+                  {#if transcriptSelection}
+                    <p class="selection-excerpt"><q lang="es">{transcriptSelection.text}</q></p>
+                  {:else}
+                    <p class="pending-text">Highlight a word or phrase to translate it.</p>
+                  {/if}
+                  <div aria-live="polite">
+                    {#if selectionTranslation?.loading}
+                      <p class="pending-text">Translating selection…</p>
+                    {:else if selectionTranslation?.english}
+                      <p>{selectionTranslation.english}</p>
+                    {:else if selectionTranslation?.error}
+                      <p class="error-text">{selectionTranslation.error}</p>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
+            </div>
           </div>
           <div class="reveal-card">
             <span class="language-label">English</span>

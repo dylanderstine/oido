@@ -308,6 +308,9 @@ h1 { font: 400 clamp(38px, 5.4vw, 62px)/1.03 Georgia, serif; letter-spacing: -0.
 .reveal-button span { font-size: 17px; }
 .reveal-card p { margin-top: 10px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .reveal-card .pending-text { color: var(--muted); font-size: 13px; }
+.selection-tools { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.selection-tools .button { min-height: 34px; padding: 4px 10px; font-size: 13px; white-space: normal; }
+.selection-tools .selection-excerpt { color: var(--muted); }
 .error-text, .empty-card .error-text { color: #863d2c; }
 .practice > .error-text { margin-top: 8px; font-size: 14px; }
 .clip-strip { margin-top: 19px; }

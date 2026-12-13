@@ -511,6 +511,28 @@ async fn translate(app: &App, id: Uuid, mut clips: Vec<Clip>) -> Result<(), BoxE
     set_status(app, id, "ready", None).await
 }
 
+pub async fn translate_selection(
+    app: &App,
+    before: &str,
+    selected: &str,
+    after: &str,
+) -> Result<String, BoxError> {
+    let (account, model) = app.chatgpt.translation_access(&app.client).await?;
+    let input = json!({
+        "before": before,
+        "clips": [{ "id": 0, "spanish": selected }],
+        "after": after,
+    });
+    let output = app
+        .chatgpt
+        .translate(&app.client, &account, &model, input)
+        .await?;
+    let mut translations = parse_translations(&output, &[0])?;
+    Ok(translations
+        .remove(&0)
+        .expect("validated selection translation"))
+}
+
 fn parse_translations(text: &str, batch: &[usize]) -> Result<HashMap<usize, String>, BoxError> {
     #[derive(Deserialize)]
     struct Translation {
