@@ -29,6 +29,7 @@ struct App {
     client: reqwest::Client,
     data: PathBuf,
     origin: String,
+    serve_origin: Option<String>,
     deepgram_key: Option<String>,
     wake: Arc<Notify>,
     chatgpt: Arc<chatgpt::Connection>,
@@ -114,6 +115,11 @@ async fn main() -> Result<(), BoxError> {
     } else {
         format!("http://127.0.0.1:{public_port}")
     };
+    let serve_origin = env::var("OIDO_SERVE_ORIGIN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(|value| parse_serve_origin(&value))
+        .transpose()?;
     let data = PathBuf::from(env::var_os("OIDO_DATA_DIR").unwrap_or_else(|| "data".into()));
     fs::create_dir_all(data.join("media")).await?;
 
@@ -146,6 +152,7 @@ async fn main() -> Result<(), BoxError> {
             .user_agent(concat!("Oido/", env!("CARGO_PKG_VERSION")))
             .build()?,
         chatgpt: Arc::new(chatgpt::Connection::open(&data).await?),
+        serve_origin,
         deepgram_key: env::var("DEEPGRAM_API_KEY")
             .ok()
             .filter(|value| !value.trim().is_empty()),
@@ -190,6 +197,20 @@ async fn main() -> Result<(), BoxError> {
     Ok(())
 }
 
+fn parse_serve_origin(value: &str) -> Result<String, BoxError> {
+    let url = reqwest::Url::parse(value)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("OIDO_SERVE_ORIGIN must be an HTTPS origin with no path, such as https://device.example.ts.net:8443".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
 async fn local_requests(State(app): State<App>, request: Request, next: Next) -> Response {
     let authority = app.origin.trim_start_matches("http://");
     let localhost = authority.replacen("127.0.0.1", "localhost", 1);
@@ -198,18 +219,28 @@ async fn local_requests(State(app): State<App>, request: Request, next: Next) ->
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
     let local_origin = format!("http://{localhost}");
-    let valid_origin = request
-        .headers()
-        .get(header::ORIGIN)
-        .is_none_or(|origin| origin == app.origin.as_str() || origin == local_origin.as_str());
-    if !matches!(host, Some(host) if host == authority || host == localhost)
-        || (request.method() == axum::http::Method::POST && !valid_origin)
+    let origin = request.headers().get(header::ORIGIN);
+    let local = matches!(host, Some(host) if host == authority || host == localhost);
+    let serve_origin = app
+        .serve_origin
+        .as_deref()
+        .filter(|origin| origin.strip_prefix("https://") == host);
+    let allowed = if local {
+        origin.is_none_or(|origin| origin == app.origin.as_str() || origin == local_origin.as_str())
+    } else {
+        serve_origin.is_some_and(|serve_origin| origin.is_none_or(|origin| origin == serve_origin))
+    };
+    if (!local && serve_origin.is_none())
+        || (request.method() == axum::http::Method::POST && !allowed)
     {
         return AppError(
             StatusCode::FORBIDDEN,
             "Open Oído from its local address.".into(),
         )
         .into_response();
+    }
+    if !local && request.uri().path() == "/api/chatgpt/connect" {
+        return AppError::bad("Open Oído on the host device to connect ChatGPT.").into_response();
     }
     next.run(request).await
 }
@@ -406,4 +437,81 @@ async fn settings(State(app): State<App>) -> Json<serde_json::Value> {
         "deepgram_configured": app.deepgram_key.is_some(),
         "chatgpt_account": app.chatgpt.account().await,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn serve_accepts_only_configured_host_and_origin() {
+        let data = env::temp_dir().join(format!("oido-test-{}", Uuid::new_v4()));
+        fs::create_dir(&data).await.unwrap();
+        let chatgpt = Arc::new(chatgpt::Connection::open(&data).await.unwrap());
+        fs::remove_dir_all(&data).await.unwrap();
+
+        let remote_host = "device.example.ts.net:8443";
+        let remote_origin = "https://device.example.ts.net:8443";
+        let local_origin = "http://127.0.0.1:8080";
+        let app = App {
+            db: PgPoolOptions::new()
+                .connect_lazy("postgres://localhost/oido")
+                .unwrap(),
+            client: reqwest::Client::new(),
+            data,
+            origin: local_origin.into(),
+            serve_origin: Some(parse_serve_origin(remote_origin).unwrap()),
+            deepgram_key: None,
+            wake: Arc::new(Notify::new()),
+            chatgpt,
+        };
+        let routes = Router::new()
+            .fallback(|| async { StatusCode::NO_CONTENT })
+            .layer(middleware::from_fn_with_state(app, local_requests));
+
+        for (host, origin, path, expected) in [
+            (
+                remote_host,
+                remote_origin,
+                "/api/media",
+                StatusCode::NO_CONTENT,
+            ),
+            (
+                remote_host,
+                local_origin,
+                "/api/media",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "other.example.ts.net:8443",
+                remote_origin,
+                "/api/media",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "127.0.0.1:8080",
+                local_origin,
+                "/api/chatgpt/connect",
+                StatusCode::NO_CONTENT,
+            ),
+            (
+                remote_host,
+                remote_origin,
+                "/api/chatgpt/connect",
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(header::HOST, host)
+                .header(header::ORIGIN, origin)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                routes.clone().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
+    }
 }

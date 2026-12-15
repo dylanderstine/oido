@@ -5,6 +5,7 @@ services:
     environment:
       OIDO_BIND: 0.0.0.0
       OIDO_PUBLIC_PORT: ${OIDO_PUBLIC_PORT:-8080}
+      OIDO_SERVE_ORIGIN: ${OIDO_SERVE_ORIGIN:-}
       DATABASE_URL: postgres://oido:oido@db:5432/oido
       DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
     ports:

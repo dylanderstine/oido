@@ -25,3 +25,14 @@ Docker compose
 Oído stores browser-ready MP3 or MP4 files in the local media volume and keeps your timings, Spanish transcripts, and English translations in PostgreSQL. FFmpeg prepares playback and extracts the audio for Deepgram. ChatGPT receives transcript text for translation. Completed translations are saved in batches so a retry can pick up where it stopped.
 
 For local development outside Docker, install FFmpeg and PostgreSQL, run `npm ci --prefix web` and `npm run build --prefix web`, then start the backend with `cargo run --locked`. Set `DATABASE_URL` to a local PostgreSQL database and export `DEEPGRAM_API_KEY` in the same shell. The backend serves the built frontend on port 8080 by default.
+
+## Access Oído over Tailscale
+
+On the host, choose a free HTTPS port and set `OIDO_SERVE_ORIGIN` in `.env` to the exact Tailscale URL, such as `https://device.example.ts.net:8443`. Then run the following commands.
+
+```sh
+docker compose up -d --build
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080
+```
+
+Use the port from `OIDO_PUBLIC_PORT` for the loopback target if you changed it. Open the HTTPS URL from a device that has access through your tailnet. Complete ChatGPT sign-in from Oído’s local address on the host. The connected account and media library are shared with the tailnet devices that can reach this URL.
